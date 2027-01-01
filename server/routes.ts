@@ -227,6 +227,7 @@ apiRouter.get('/health', (_req, res) => {
     service: 'Sido Allekirjoitus',
     domain: 'allekirjoitus.sido.fi',
     smtpConfigured: config.smtpConfigured,
+    emailProvider: config.emailProvider,
     maxPdfMb: config.MAX_PDF_MB,
     retentionDays: config.DOC_RETENTION_DAYS,
   });

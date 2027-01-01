@@ -24,6 +24,8 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional().default(''),
   SMTP_FROM: z.string().default('Sido Allekirjoitus <noreply@sido.fi>'),
   SMTP_REPLY_TO: z.string().optional().default(''),
+  RESEND_API_KEY: z.string().optional().default(''),
+  BREVO_API_KEY: z.string().optional().default(''),
   ALLOWED_ORIGINS: z.string().optional().default(''),
   ADMIN_TOKEN: z.string().optional().default(''),
 });
@@ -53,7 +55,14 @@ export const config = {
   signedDir,
   dbPath,
   maxPdfBytes: raw.MAX_PDF_MB * 1024 * 1024,
-  smtpConfigured: Boolean(raw.SMTP_HOST && raw.SMTP_FROM),
+  emailProvider: raw.RESEND_API_KEY
+    ? ('resend' as const)
+    : raw.BREVO_API_KEY
+      ? ('brevo' as const)
+      : raw.SMTP_HOST && raw.SMTP_FROM
+        ? ('smtp' as const)
+        : ('none' as const),
+  smtpConfigured: Boolean(raw.RESEND_API_KEY || raw.BREVO_API_KEY || (raw.SMTP_HOST && raw.SMTP_FROM)),
   allowedOrigins: raw.ALLOWED_ORIGINS
     ? raw.ALLOWED_ORIGINS.split(',')
         .map((s) => s.trim())

@@ -104,5 +104,5 @@ app.use((err: unknown, _req: express.Request, res: express.Response, _next: expr
 
 app.listen(config.PORT, () => {
   console.log(`Sido Allekirjoitus API käynnissä portissa ${config.PORT} (${config.publicUrl})`);
-  console.log(`SMTP-sähköposti: ${config.smtpConfigured ? 'Käytössä' : 'Ei määritetty (kehitystila – linkit näytetään ruudulla)'}`);
+  console.log(`Sähköpostin lähetys: ${config.emailProvider === 'none' ? 'Ei määritetty (kehitystila – linkit näytetään ruudulla)' : config.emailProvider.toUpperCase()}`);
 });

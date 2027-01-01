@@ -6,7 +6,7 @@ import type { EmailLogItem } from './types.js';
 let transporter: nodemailer.Transporter | null = null;
 
 function getTransporter(): nodemailer.Transporter | null {
-  if (!config.smtpConfigured) return null;
+  if (config.emailProvider !== 'smtp') return null;
   if (!transporter) {
     transporter = nodemailer.createTransport({
       host: config.SMTP_HOST,
@@ -94,6 +94,90 @@ function wrapEmailLayout(params: {
 </html>`;
 }
 
+function parseFromHeader(raw: string): { name: string; email: string } {
+  const match = /^\s*"?([^"<]*)"?\s*<([^>]+)>\s*$/.exec(raw);
+  if (match) {
+    return { name: match[1].trim() || 'Sido Allekirjoitus', email: match[2].trim() };
+  }
+  return { name: 'Sido Allekirjoitus', email: raw.trim() };
+}
+
+async function sendViaResendApi(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  attachments?: Array<{ filename: string; content: Buffer | Uint8Array; contentType: string }>;
+}): Promise<void> {
+  const payload: Record<string, unknown> = {
+    from: config.SMTP_FROM,
+    to: [params.to],
+    subject: params.subject,
+    html: params.html,
+    text: params.text,
+  };
+  if (config.SMTP_REPLY_TO) {
+    payload.reply_to = config.SMTP_REPLY_TO;
+  }
+  if (params.attachments && params.attachments.length > 0) {
+    payload.attachments = params.attachments.map((a) => ({
+      filename: a.filename,
+      content: Buffer.from(a.content).toString('base64'),
+    }));
+  }
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.RESEND_API_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Resend API virhe (${res.status}): ${body.slice(0, 240)}`);
+  }
+}
+
+async function sendViaBrevoApi(params: {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  attachments?: Array<{ filename: string; content: Buffer | Uint8Array; contentType: string }>;
+}): Promise<void> {
+  const sender = parseFromHeader(config.SMTP_FROM);
+  const payload: Record<string, unknown> = {
+    sender,
+    to: [{ email: params.to }],
+    subject: params.subject,
+    htmlContent: params.html,
+    textContent: params.text,
+  };
+  if (config.SMTP_REPLY_TO) {
+    payload.replyTo = parseFromHeader(config.SMTP_REPLY_TO);
+  }
+  if (params.attachments && params.attachments.length > 0) {
+    payload.attachment = params.attachments.map((a) => ({
+      name: a.filename,
+      content: Buffer.from(a.content).toString('base64'),
+    }));
+  }
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'api-key': config.BREVO_API_KEY,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new Error(`Brevo API virhe (${res.status}): ${body.slice(0, 240)}`);
+  }
+}
+
 async function sendMail(params: {
   to: string;
   subject: string;
@@ -105,11 +189,10 @@ async function sendMail(params: {
 }): Promise<EmailLogItem> {
   const sentAt = new Date().toISOString();
   const id = crypto.randomUUID();
-  const tx = getTransporter();
 
-  if (!tx) {
+  if (config.emailProvider === 'none') {
     console.info(
-      `[EMAIL-DEV] SMTP ei käytössä. Viesti osoitteeseen ${params.to} | Aihe: ${params.subject}` +
+      `[EMAIL-DEV] Sähköpostia ei määritetty. Viesti osoitteeseen ${params.to} | Aihe: ${params.subject}` +
         (params.actionUrl ? ` | Linkki: ${params.actionUrl}` : '')
     );
     return {
@@ -118,26 +201,34 @@ async function sendMail(params: {
       subject: params.subject,
       kind: params.kind,
       delivered: false,
-      previewNote: 'SMTP-asetuksia ei ole vielä määritetty (.env). Jaa linkki alla tai lisää SMTP-tiedot.',
+      previewNote: 'Sähköpostiasetuksia ei ole vielä määritetty (.env / Render). Jaa linkki alla tai lisää API-avain / SMTP.',
       actionUrl: params.actionUrl,
       sentAt,
     };
   }
 
   try {
-    await tx.sendMail({
-      from: config.SMTP_FROM,
-      replyTo: config.SMTP_REPLY_TO || undefined,
-      to: params.to,
-      subject: params.subject,
-      text: params.text,
-      html: params.html,
-      attachments: params.attachments?.map((a) => ({
-        filename: a.filename,
-        content: Buffer.from(a.content),
-        contentType: a.contentType,
-      })),
-    });
+    if (config.emailProvider === 'resend') {
+      await sendViaResendApi(params);
+    } else if (config.emailProvider === 'brevo') {
+      await sendViaBrevoApi(params);
+    } else {
+      const tx = getTransporter();
+      if (!tx) throw new Error('SMTP-yhteyttä ei voitu alustaa.');
+      await tx.sendMail({
+        from: config.SMTP_FROM,
+        replyTo: config.SMTP_REPLY_TO || undefined,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+        attachments: params.attachments?.map((a) => ({
+          filename: a.filename,
+          content: Buffer.from(a.content),
+          contentType: a.contentType,
+        })),
+      });
+    }
     return {
       id,
       to: params.to,
@@ -148,14 +239,14 @@ async function sendMail(params: {
       sentAt,
     };
   } catch (err) {
-    console.error('Sähköpostin lähetys epäonnistui:', err);
+    console.error(`Sähköpostin lähetys epäonnistui (${config.emailProvider}):`, err);
     return {
       id,
       to: params.to,
       subject: params.subject,
       kind: params.kind,
       delivered: false,
-      previewNote: 'Sähköpostin lähetys epäonnistui. Tarkista SMTP-asetukset palvelimelta.',
+      previewNote: 'Sähköpostin lähetys epäonnistui. Tarkista sähköpostiasetukset palvelimelta.',
       actionUrl: params.actionUrl,
       sentAt,
     };
