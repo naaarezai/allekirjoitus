@@ -1,0 +1,10 @@
+# Automaattinen HTTPS (Let's Encrypt) Caddylla osoitteelle allekirjoitus.sido.fi
+allekirjoitus.sido.fi {
+    encode gzip zstd
+
+    request_body {
+        max_size 30MB
+    }
+
+    reverse_proxy 127.0.0.1:3001
+}

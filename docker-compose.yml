@@ -1,0 +1,17 @@
+services:
+  allekirjoitus:
+    build: .
+    container_name: sido-allekirjoitus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    env_file:
+      - .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - DATA_DIR=/data
+      - PUBLIC_URL=https://allekirjoitus.sido.fi
+      - TRUST_PROXY=true
+    volumes:
+      - ./data:/data
